@@ -16,11 +16,15 @@ jobs:
         with:
           lfs: true
 
+      - name: .NET 6 Kur
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
       - name: ZIP Varsa Aç ve Dosyaları Bul
         id: check_files
         shell: pwsh
         run: |
-          # giris klasöründeki tüm zip dosyalarını aç
           Get-ChildItem -Path "giris" -Filter "*.zip" -File | ForEach-Object {
             Write-Host "ZIP açılıyor: $($_.Name)"
             Expand-Archive -Path $_.FullName -DestinationPath "giris\acilan" -Force
