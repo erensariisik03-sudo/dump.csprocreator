@@ -16,19 +16,25 @@ jobs:
         with:
           lfs: true
 
-      - name: Giriş Dosyalarını Kontrol Et
+      - name: ZIP Varsa Aç ve Dosyaları Bul
         id: check_files
         shell: pwsh
         run: |
-          $soFile = Get-ChildItem -Path "giris" -Filter "*.so" -File | Select-Object -First 1
-          $datFile = Get-ChildItem -Path "giris" -Filter "*.dat" -File | Select-Object -First 1
+          # giris klasöründeki tüm zip dosyalarını aç
+          Get-ChildItem -Path "giris" -Filter "*.zip" -File | ForEach-Object {
+            Write-Host "ZIP açılıyor: $($_.Name)"
+            Expand-Archive -Path $_.FullName -DestinationPath "giris\acilan" -Force
+          }
+
+          $soFile = Get-ChildItem -Path "giris" -Filter "*.so" -Recurse -File | Select-Object -First 1
+          $datFile = Get-ChildItem -Path "giris" -Filter "*.dat" -Recurse -File | Select-Object -First 1
 
           if (-not $soFile) {
-            Write-Error "HATA: 'giris' klasöründe .so dosyası (libil2cpp.so) bulunamadı!"
+            Write-Error "HATA: 'giris' klasöründe .so dosyası bulunamadı!"
             exit 1
           }
           if (-not $datFile) {
-            Write-Error "HATA: 'giris' klasöründe .dat dosyası (global-metadata.dat) bulunamadı!"
+            Write-Error "HATA: 'giris' klasöründe .dat dosyası bulunamadı!"
             exit 1
           }
 
@@ -56,11 +62,9 @@ jobs:
             $downloadUrl = "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip"
           }
 
-          Write-Host "İndiriliyor: $downloadUrl"
           Invoke-WebRequest -Uri $downloadUrl -OutFile "dumper.zip"
           Expand-Archive -Path "dumper.zip" -DestinationPath "dumper" -Force
 
-          # Otomatik kapanması için RequireAnyKey ayarını false yap
           $configPath = "dumper\config.json"
           if (Test-Path $configPath) {
             $config = Get-Content $configPath -Raw | ConvertFrom-Json
@@ -72,23 +76,16 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Path "dumper" -Filter "Il2CppDumper.exe" -Recurse | Select-Object -First 1
-          if (-not $exe) {
-            Write-Error "Il2CppDumper.exe bulunamadı!"
-            exit 1
-          }
-
           $soPath = "${{ steps.check_files.outputs.so_path }}"
           $datPath = "${{ steps.check_files.outputs.dat_path }}"
           $outPath = (Resolve-Path "cikti").Path
 
-          Write-Host "Dump işlemi başlıyor..."
           & $exe.FullName "$soPath" "$datPath" "$outPath"
 
           if (-not (Test-Path "$outPath\dump.cs")) {
-            Write-Error "dump.cs oluşturulamadı! Dosyalar şifreli veya uyumsuz olabilir."
+            Write-Error "dump.cs oluşturulamadı!"
             exit 1
           }
-          Write-Host "Başarılı! dump.cs oluşturuldu."
 
       - name: Çıktıları Yükle (Artifact)
         uses: actions/upload-artifact@v4
