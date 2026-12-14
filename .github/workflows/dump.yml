@@ -1,0 +1,122 @@
+name: Il2CppDumper Otomatik Dump
+
+on:
+  push:
+    paths:
+      - 'giris/**'
+      - '.github/workflows/dump.yml'
+  workflow_dispatch:
+
+jobs:
+  dump:
+    runs-on: windows-latest
+
+    steps:
+      - name: Depoyu İndir (Checkout)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: .NET 6 Kur
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Girişteki ZIP Dosyalarını Aç ve Dosyaları Bul
+        id: check_files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "giris\acilan" | Out-Null
+
+          $zips = Get-ChildItem -Path "giris" -Filter "*.zip" -File
+          if (-not $zips -or $zips.Count -eq 0) {
+            Write-Host "ZIP bulunamadı, doğrudan giris klasörü taranıyor..."
+          } else {
+            Write-Host "Bulunan ZIP sayısı: $($zips.Count)"
+            foreach ($zip in $zips) {
+              $dest = Join-Path "giris\acilan" $zip.BaseName
+              New-Item -ItemType Directory -Force -Path $dest | Out-Null
+              Write-Host "ZIP açılıyor: $($zip.Name) -> $dest"
+              Expand-Archive -Path $zip.FullName -DestinationPath $dest -Force
+            }
+          }
+
+          $soFile = Get-ChildItem -Path "giris" -Filter "libil2cpp.so" -Recurse -File | Select-Object -First 1
+          if (-not $soFile) {
+            $soFile = Get-ChildItem -Path "giris" -Filter "*.so" -Recurse -File | Select-Object -First 1
+          }
+
+          $datFile = Get-ChildItem -Path "giris" -Filter "global-metadata.dat" -Recurse -File | Select-Object -First 1
+          if (-not $datFile) {
+            $datFile = Get-ChildItem -Path "giris" -Filter "*.dat" -Recurse -File | Select-Object -First 1
+          }
+
+          if (-not $soFile) {
+            Write-Error "HATA: 'giris' klasöründe libil2cpp.so (.so) dosyası bulunamadı!"
+            exit 1
+          }
+          if (-not $datFile) {
+            Write-Error "HATA: 'giris' klasöründe global-metadata.dat (.dat) dosyası bulunamadı!"
+            exit 1
+          }
+
+          Write-Host "Bulunan .so: $($soFile.FullName)"
+          Write-Host "Bulunan .dat: $($datFile.FullName)"
+
+          "so_path=$($soFile.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "dat_path=$($datFile.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Il2CppDumper İndir ve Hazırla
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dumper" | Out-Null
+          New-Item -ItemType Directory -Force -Path "cikti" | Out-Null
+
+          try {
+            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Perfare/Il2CppDumper/releases/latest"
+            $asset = $release.assets | Where-Object { $_.name -like "*net6*.zip" } | Select-Object -First 1
+            if (-not $asset) {
+              $asset = $release.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
+            }
+            $downloadUrl = $asset.browser_download_url
+          } catch {
+            $downloadUrl = "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip"
+          }
+
+          Invoke-WebRequest -Uri $downloadUrl -OutFile "dumper.zip"
+          Expand-Archive -Path "dumper.zip" -DestinationPath "dumper" -Force
+
+          $configPath = "dumper\config.json"
+          if (Test-Path $configPath) {
+            $config = Get-Content $configPath -Raw | ConvertFrom-Json
+            $config.RequireAnyKey = $false
+            $config | ConvertTo-Json -Depth 10 | Set-Content $configPath
+          }
+
+      - name: Il2CppDumper Çalıştır
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "dumper" -Filter "Il2CppDumper.exe" -Recurse | Select-Object -First 1
+          $soPath = "${{ steps.check_files.outputs.so_path }}"
+          $datPath = "${{ steps.check_files.outputs.dat_path }}"
+          $outPath = (Resolve-Path "cikti").Path
+
+          & $exe.FullName "$soPath" "$datPath" "$outPath"
+
+          if (-not (Test-Path "$outPath\dump.cs")) {
+            Write-Error "dump.cs oluşturulamadı!"
+            exit 1
+          }
+
+      - name: Çıktıları Yükle (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: il2cpp-dump-ciktisi
+          path: |
+            cikti/dump.cs
+            cikti/script.json
+            cikti/il2cpp.h
+            cikti/DummyDll
+          if-no-files-found: warn
